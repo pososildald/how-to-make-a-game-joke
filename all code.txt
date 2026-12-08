@@ -1,0 +1,344 @@
+import os
+import random
+import sys
+import tkinter as tk
+from tkinter import messagebox
+import winreg
+
+state = {"money": 5000, "rep": 10, "tools": 1}
+bsod_active = False
+
+STEPS = [
+    ("1/5: Установка CPU в сокет", "Сокет LGA1700 открыт. Как ставим Core i5?", [
+        ("Совместить золотой треугольник с меткой и опустить без нажима", True, "Проц встал ровно в пазы."),
+        ("Поставить как придётся и сильно надавить сверху", False, "Погнуты ножки сокета."),
+        ("Намазать термопасту на контакты снизу проца", False, "Залиты контакты сокета."),
+    ]),
+    ("2/5: Монтаж кулера", "Ставим башенный кулер на процессор.", [
+        ("Снять защитную плёнку с подошвы, нанести термопасту и прикрутить", True, "Отличный прижим!"),
+        ("Прикрутить кулер, не снимая заводскую плёнку снизу", False, "Плёнка расплавилась, перегрев 115°C."),
+        ("Прикрутить только один винт с краю", False, "Перекос радиатора."),
+    ]),
+    ("3/5: Установка ОЗУ DDR5", "4 слота: A1, A2, B1, B2. Куда ставим 2 плашки?", [
+        ("В слоты A2 и B2 до щелчка защёлок", True, "Двухканал и XMP готовы."),
+        ("Забить обратной стороной, не глядя на ключ", False, "Сломан слот DIMM."),
+        ("Поставить в A1 и A2, не закрывая защёлки", False, "Плашка выпала при запуске."),
+    ]),
+    ("4/5: Установка видеокарты", "Ставим RTX 4070 в корпус.", [
+        ("В верхний слот PCIe x16 до щелчка и прикрутить винтом", True, "Карта зафиксирована."),
+        ("В нижний короткий слот PCIe x1", False, "Сломана шина PCIe."),
+        ("Оставить висеть без винта к корпусу", False, "Карта выломала слот."),
+    ]),
+    ("5/5: Питание от БП", "Подключаем кабели блока питания.", [
+        ("24-pin в плату, 8-pin CPU в угол платы и кабель в GPU", True, "Питание в норме!"),
+        ("Впихнуть 8-pin PCIe в разъём CPU_PWR", False, "Пробой VRM процессора."),
+        ("Не подключать питание процессора вообще", False, "Сбой старта ядра."),
+    ]),
+]
+
+ORDERS = {
+    "build": [
+        ("Школьник Артём", "Комп для CS2 за 90 000 ₽. Не сэкономь на БП!", [
+            ("Ryzen 5 5600 + RTX 4060 + БП 600W Bronze", True, 7000, 5, "CS2 летает в 300+ FPS!"),
+            ("Core i9 + GT 1030 + БП 400W NoName", False, 0, 0, "БП ушёл в защиту, видеокарта не тянет."),
+            ("Xeon + RX 580 без термопасты", False, 0, 0, "Перегрев и троттлинг при проверке."),
+        ]),
+        ("Стримерша Алина", "Стримы в 2K без лагов, бюджет 180 000 ₽.", [
+            ("Ryzen 7 7800X3D + RTX 4070 Super + БП 750W Gold", True, 14000, 8, "Идеальный стрим!"),
+            ("Core i3 + RTX 4090 + БП 500W", False, 0, 0, "Ботлнек и вырубание БП под нагрузкой."),
+            ("Офисный моноблок с наклейкой Gaming", False, 0, 0, "Клиент раскусил обман."),
+        ]),
+    ],
+    "virus": [
+        ("Бухгалтер Елена", "Шумят кулеры, при открытии Диспетчера задач нагрузка падает.", [
+            ("Безопасный режим -> Process Explorer -> чистка Планировщика", True, 6500, 6, "Скрытый майнер удалён!"),
+            ("Перезагрузить ПК 3 раза подряд", False, 0, 0, "Майнер остался в автозагрузке."),
+            ("Удалить папку System32", False, 0, 0, "Windows уничтожена."),
+        ]),
+        ("Админ сети", "На сервере забит диск C: логами, база данных упала.", [
+            ("Найти логи через WinDirStat -> сжать старые -> перезапустить БД", True, 12000, 8, "Сервер спасён!"),
+            ("Отформатировать диск C:", False, 0, 0, "База данных стерта."),
+            ("Выдернуть шнур из розетки", False, 0, 0, "База побилась."),
+        ]),
+    ],
+}
+
+
+def add_to_startup(app_name="PCWorkshopApp"):
+    if not getattr(sys, "frozen", False):
+        return
+    exe_path = os.path.abspath(sys.executable)
+    key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    with winreg.OpenKey(
+        winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE
+    ) as key:
+        winreg.SetValueEx(key, app_name, 0, winreg.REG_SZ, f'"{exe_path}"')
+
+
+def log(text, color="#a6adc8"):
+    log_box.config(state="normal")
+    log_box.insert(tk.END, f"> {text}\n", color)
+    log_box.tag_config(color, foreground=color)
+    log_box.see(tk.END)
+    log_box.config(state="disabled")
+
+
+def update_stats():
+    bonus = (state["tools"] - 1) * 1500
+    rank = (
+        "Новичок"
+        if state["rep"] < 20
+        else ("Мастер ПК" if state["rep"] < 50 else "Легенда IT")
+    )
+    stats_lbl.config(
+        text=f"💰 {state['money']} ₽  |  ⭐ Реп: {state['rep']} ({rank})  |  🔧 Инструменты: Ур.{state['tools']} (+{bonus} ₽)"
+    )
+    btn_up.config(text=f"⚡ Апгрейд ({state['tools'] * 8000} ₽)")
+
+
+def clear_work():
+    for w in work_frame.winfo_children():
+        w.destroy()
+
+
+def show_bsod(real_shutdown=True):
+    global bsod_active
+    bsod_active = True
+    SECRET_PASS = "2307"
+
+    bsod = tk.Toplevel(root)
+    bsod.overrideredirect(True)
+    bsod.geometry(f"{root.winfo_screenwidth()}x{root.winfo_screenheight()}+0+0")
+    bsod.attributes("-topmost", True)
+    bsod.configure(bg="#0078D7")
+    bsod.focus_force()
+    bsod.grab_set()
+    bsod.protocol("WM_DELETE_WINDOW", lambda: None)
+
+    fr = tk.Frame(bsod, bg="#0078D7")
+    fr.place(relx=0.1, rely=0.15)
+
+    tk.Label(fr, text=":(", font=("Segoe UI", 90), fg="white", bg="#0078D7").pack(anchor="w")
+    tk.Label(
+        fr,
+        text="На вашем ПК возникла проблема, и его необходимо завершить.\nМы лишь собираем некоторые сведения об ошибке, а затем будет\nвыполнено автоматическое выключение.",
+        font=("Segoe UI", 18),
+        fg="white",
+        bg="#0078D7",
+        justify="left",
+    ).pack(anchor="w", pady=(20, 10))
+
+    pct_lbl = tk.Label(fr, text="Выполнено: 0%", font=("Segoe UI", 18), fg="white", bg="#0078D7")
+    pct_lbl.pack(anchor="w", pady=10)
+
+    tk.Label(
+        fr,
+        text="Дополнительные сведения об этой проблеме и возможных способах ее решения\nсм. на странице https://windows.com остановки: CRITICAL_PROCESS_DIED",
+        font=("Segoe UI", 12),
+        fg="#E6F2FF",
+        bg="#0078D7",
+        justify="left",
+    ).pack(anchor="w", pady=(20, 20))
+
+    tk.Label(fr, text="Код отмены сбоя (нажмите Enter):", font=("Segoe UI", 12), fg="#E6F2FF", bg="#0078D7").pack(anchor="w")
+    pwd_entry = tk.Entry(
+        fr,
+        font=("Segoe UI", 14),
+        show="*",
+        width=20,
+        bg="#005A9E",
+        fg="white",
+        insertbackground="white",
+        relief="flat",
+    )
+    pwd_entry.pack(anchor="w", pady=5, ipady=4)
+    pwd_entry.focus_set()
+
+    status_lbl = tk.Label(fr, text="", font=("Segoe UI", 11), fg="#ffcccc", bg="#0078D7")
+    status_lbl.pack(anchor="w")
+
+    cancelled = [False]
+
+    def check_password(event=None):
+        global bsod_active
+        if pwd_entry.get() == SECRET_PASS:
+            cancelled[0] = True
+            bsod_active = False
+            bsod.grab_release()
+            bsod.destroy()
+            clear_work()
+            tk.Label(
+                work_frame,
+                text="Выбери режим работы сверху 👆",
+                font=("Segoe UI", 12),
+                fg="#a6adc8",
+                bg="#181825",
+            ).pack(pady=90)
+            log("[СИСТЕМА] Аварийное выключение отменено кодом доступа!", "#a6e3a1")
+        else:
+            pwd_entry.delete(0, tk.END)
+            status_lbl.config(text="Неверный код!")
+
+    pwd_entry.bind("<Return>", check_password)
+
+    pct = [0]
+
+    def tick():
+        if cancelled[0] or not bsod.winfo_exists():
+            return
+        if pct[0] < 100:
+            pct[0] += 5
+            pct_lbl.config(text=f"Выполнено: {pct[0]}%")
+            bsod.after(400, tick)
+        else:
+            if real_shutdown:
+                os.system("shutdown /s /t 1")
+            bsod.after(500, root.destroy)
+
+    tick()
+def start_workbench():
+    idx = [0]
+
+    def render():
+        clear_work()
+        title, desc, opts = STEPS[idx[0]]
+        tk.Label(work_frame, text=f"🔩 Этап {title}", font=("Segoe UI", 13, "bold"), fg="#cba6f7", bg="#181825").pack(anchor="w", pady=(5, 5))
+        tk.Label(work_frame, text=desc, font=("Segoe UI", 11), fg="#cdd6f4", bg="#181825").pack(anchor="w", pady=(0, 15))
+        shuffled = list(opts)
+        random.shuffle(shuffled)
+
+        def choose(ok, fb):
+            if ok:
+                log(f"[ВЕРСТАК] {fb}", "#94e2d5")
+                idx[0] += 1
+                if idx[0] < len(STEPS):
+                    render()
+                else:
+                    gain = 15000 + (state["tools"] - 1) * 1500
+                    state["money"] += gain
+                    state["rep"] += 12
+                    update_stats()
+                    clear_work()
+                    tk.Label(
+                        work_frame,
+                        text=f"🎉 ПК собран и прошёл стресс-тест! +{gain} ₽, +12 реп.",
+                        font=("Segoe UI", 12, "bold"),
+                        fg="#a6e3a1",
+                        bg="#181825",
+                    ).pack(pady=70)
+                    log(f"[УСПЕХ] Сборка завершена (+{gain} ₽)!", "#a6e3a1")
+            else:
+                log(f"[ОШИБКА] {fb} Критический сбой!", "#f38ba8")
+                show_bsod(real_shutdown=True)
+
+        for text, ok, fb in shuffled:
+            tk.Button(
+                work_frame,
+                text=text,
+                font=("Segoe UI", 10),
+                bg="#313244",
+                fg="#cdd6f4",
+                activebackground="#45475a",
+                activeforeground="white",
+                relief="flat",
+                anchor="w",
+                padx=12,
+                pady=8,
+                cursor="hand2",
+                command=lambda o=ok, f=fb: choose(o, f),
+            ).pack(fill="x", pady=4)
+
+    render()
+
+
+def start_order(category):
+    clear_work()
+    client, task, opts = random.choice(ORDERS[category])
+    tk.Label(work_frame, text=f"👤 Клиент: {client}", font=("Segoe UI", 13, "bold"), fg="#89b4fa", bg="#181825").pack(anchor="w", pady=(5, 5))
+    tk.Label(work_frame, text=task, font=("Segoe UI", 11), fg="#cdd6f4", bg="#181825").pack(anchor="w", pady=(0, 15))
+
+    shuffled = list(opts)
+    random.shuffle(shuffled)
+
+    def choose(ok, pay, rep_gain, fb):
+        if ok:
+            bonus = (state["tools"] - 1) * 1500
+            total = pay + bonus
+            state["money"] += total
+            state["rep"] += rep_gain
+            update_stats()
+            clear_work()
+            tk.Label(
+                work_frame,
+                text=f"✅ {fb}\nПолучено: +{total} ₽, +{rep_gain} реп.",
+                font=("Segoe UI", 12, "bold"),
+                fg="#a6e3a1",
+                bg="#181825",
+            ).pack(pady=65)
+            log(f"[ЗАКАЗ] {fb} (+{total} ₽)", "#a6e3a1")
+        else:
+            log(f"[ПРОВАЛ] {fb}", "#f38ba8")
+            show_bsod(real_shutdown=True)
+
+    for text, ok, pay, rep_gain, fb in shuffled:
+        tk.Button(
+            work_frame,
+            text=text,
+            font=("Segoe UI", 10),
+            bg="#313244",
+            fg="#cdd6f4",
+            activebackground="#45475a",
+            activeforeground="white",
+            relief="flat",
+            anchor="w",
+            padx=12,
+            pady=8,
+            cursor="hand2",
+            command=lambda o=ok, p=pay, r=rep_gain, f=fb: choose(o, p, r, f),
+        ).pack(fill="x", pady=4)
+
+
+def upgrade_tools():
+    cost = state["tools"] * 8000
+    if state["money"] >= cost:
+        state["money"] -= cost
+        state["tools"] += 1
+        update_stats()
+        log(f"[МАГАЗИН] Инструменты улучшены до Ур.{state['tools']}!", "#f9e2af")
+    else:
+        log(f"[МАГАЗИН] Не хватает денег! Нужно {cost} ₽.", "#f38ba8")
+
+
+root = tk.Tk()
+root.title("PC Workshop Tycoon")
+root.geometry("760x520")
+root.configure(bg="#1e1e2e")
+root.resizable(False, False)
+
+stats_lbl = tk.Label(root, text="", font=("Segoe UI", 11, "bold"), fg="#cdd6f4", bg="#181825", pady=10)
+stats_lbl.pack(fill="x", padx=15, pady=(15, 5))
+
+btn_frame = tk.Frame(root, bg="#1e1e2e")
+btn_frame.pack(fill="x", padx=15, pady=5)
+
+tk.Button(btn_frame, text="🔩 Сборка ПК", font=("Segoe UI", 10, "bold"), bg="#cba6f7", fg="#11111b", relief="flat", padx=12, pady=8, cursor="hand2", command=start_workbench).pack(side="left", padx=(0, 6))
+tk.Button(btn_frame, text="🖥️ Заказ: Сборка", font=("Segoe UI", 10, "bold"), bg="#89b4fa", fg="#11111b", relief="flat", padx=12, pady=8, cursor="hand2", command=lambda: start_order("build")).pack(side="left", padx=6)
+tk.Button(btn_frame, text="🦠 Заказ: Вирусы", font=("Segoe UI", 10, "bold"), bg="#f38ba8", fg="#11111b", relief="flat", padx=12, pady=8, cursor="hand2", command=lambda: start_order("virus")).pack(side="left", padx=6)
+
+btn_up = tk.Button(btn_frame, text="", font=("Segoe UI", 10, "bold"), bg="#f9e2af", fg="#11111b", relief="flat", padx=12, pady=8, cursor="hand2", command=upgrade_tools)
+btn_up.pack(side="right", padx=4)
+
+work_frame = tk.Frame(root, bg="#181825", padx=20, pady=15, height=270)
+work_frame.pack(padx=15, pady=5, fill="both", expand=True)
+work_frame.pack_propagate(False)
+tk.Label(work_frame, text="Выбери режим работы сверху 👆", font=("Segoe UI", 12), fg="#a6adc8", bg="#181825").pack(pady=90)
+
+log_box = tk.Text(root, height=7, bg="#181825", fg="#a6adc8", font=("Consolas", 9), relief="flat", padx=10, pady=8, state="disabled")
+log_box.pack(padx=15, pady=(5, 15), fill="x")
+
+update_stats()
+add_to_startup()
+root.after(100, lambda: show_bsod(real_shutdown=True))
+root.mainloop()
+
+
